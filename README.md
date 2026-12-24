@@ -1,9 +1,9 @@
-Custom DOOM Emacs config
+# Custom Doom Emacs configuration
 
 ## Requirements
-- Emacs 29.1+ (native Windows build or GNU Emacs on macOS)
+- GNU Emacs (tested with Emacs 31.1 and Doom 2.2.4 on Omarchy)
 - Git, `ripgrep`, and `fd` available in `$PATH`
-- Python 3 with `pip`/`pip3` for the CMake language server (Python 3.13 is required on Linux; see the post-install steps)
+- Python 3 with pip for CMake LSP, or uv on Linux as described below
 - Optional but recommended: GitHub CLI (`gh`) for the Copilot GPT backend
 - `clang` or a package that provides `clangd`
 
@@ -17,13 +17,69 @@ Windows 11 (winget):
 winget install GNU.Emacs ripgrep.ripgrep sharkdp.fd Git.Git GitHub.cli
 ```
 
-Linux/Omarchy:
+## Linux / Omarchy setup
 
-``` bash
-sudo pacman -S emacs git ripgrep fd python python-pip clang
+Run these commands in a normal interactive Bash terminal. The paths below use Doom's XDG layout. Keep existing checkouts when updating an installation.
+
+```bash
+sudo pacman -S --needed emacs git ripgrep fd clang mise uv curl libarchive fontconfig \
+  direnv shfmt shellcheck tidy ttf-jetbrains-mono noto-fonts ttf-nerd-fonts-symbols-mono
+mkdir -p ~/.local/bin ~/org ~/.config
+git clone --depth 1 https://github.com/doomemacs/doomemacs ~/.config/emacs
+git clone https://github.com/hhsaez/.doom.d.git ~/.config/doom
+ln -s ~/.config/emacs/bin/doom ~/.local/bin/doom
 ```
 
-## Install Doom Emacs
+Omarchy already puts `~/.local/bin` on PATH. The link makes Doom available outside interactive Bash. Add this line once at the end of `~/.bashrc` and open a new terminal so Bash uses the same CLI directory as Doom's environment snapshot.
+
+```bash
+export PATH="$HOME/.config/emacs/bin:$PATH"
+```
+
+### Language tools
+
+These commands set the user-wide mise defaults. The npm tools belong to the selected Node version. Reinstall them after switching Node versions if needed.
+
+```bash
+mise use -g node@lts swiftformat@latest
+mise exec node@lts -- npm install -g typescript typescript-language-server stylelint js-beautify marked
+mise reshim
+uv tool install --python 3.13 grip
+uv tool install --python 3.13 --with pygls==1.3.1 cmake-language-server==0.1.11
+cmake-language-server --version
+```
+
+Grip and Marked provide Markdown previews. uv installs isolated Python environments and exposes the commands in `~/.local/bin`. The pinned CMake server uses the pygls 1.x API. Python 3.13 avoids compatibility issues with newer asyncio versions.
+
+### Symbola fallback font
+
+The upstream archive linked by the AUR package returned HTTP 404 during setup. Extract only the font from Debian's package and verify the archive against the checksum recorded for this installation.
+
+```bash
+(
+  set -eo pipefail
+  cd "$(mktemp -d)"
+  curl -fsSLO https://deb.debian.org/debian/pool/main/t/ttf-ancient-fonts/fonts-symbola_2.60-5_all.deb
+  echo 'deecec10efa70f382f7bae63872dca6ef8c86d9e24617a5d00b0642f00fb294d  fonts-symbola_2.60-5_all.deb' | sha256sum -c -
+  bsdtar -xOf *.deb 'data.tar.*' | bsdtar -xf - '*Symbola*.ttf'
+  install -Dm644 usr/share/fonts/truetype/ancient-scripts/Symbola_hint.ttf ~/.local/share/fonts/Symbola_hint.ttf
+  fc-cache ~/.local/share/fonts
+  fc-match Symbola
+)
+```
+
+### Install and verify
+
+From a fresh terminal in your home directory, run `doom install` on first setup only. Then run the following after setup or configuration changes.
+
+```bash
+doom sync
+doom doctor
+```
+
+If only PATH changed, run `doom sync -r` from the same shell you normally use for `doom doctor`. Save work and restart Emacs. For the Omarchy user service, run `systemctl --user restart emacs` and reopen your client. This closes existing Emacs frames. See the post-install notes below for tree-sitter grammars.
+
+## Install Doom Emacs on macOS or Windows
 1. Clone Doom:
    - macOS: `git clone https://github.com/doomemacs/doomemacs ~/.emacs.d`
    - Windows 11: `git clone https://github.com/doomemacs/doomemacs $env:USERPROFILE\.emacs.d`
@@ -41,21 +97,7 @@ sudo pacman -S emacs git ripgrep fd python python-pip clang
     - macOS: `brew tap homebrew/cask-fonts && brew install --cask font-noto-sans-symbols-2`
     - Windows 11: download from <https://fonts.google.com/noto/specimen/Noto+Sans+Symbols> and install via Settings ▸ Personalization ▸ Fonts.
 - Restart Emacs (or run `M-x doom/reload-font`) after installing fonts so Doom picks them up.
-- CMake language server (Linux/Omarchy): Python 3.14 is currently incompatible with `cmake-language-server` because its `pygls` 1.x dependency calls a removed `asyncio` API. Install Python 3.13 from the AUR, then isolate the server in a virtual environment and pin its compatible dependencies:
-
-  ```bash
-  yay -S python313
-  python3.13 -m venv ~/.local/venvs/cmake-lsp
-  ~/.local/venvs/cmake-lsp/bin/pip install --upgrade pip
-  ~/.local/venvs/cmake-lsp/bin/pip install --force-reinstall \
-    'cmake-language-server==0.1.11' \
-    'pygls==1.3.1'
-  mv ~/.local/bin/cmake-language-server ~/.local/bin/cmake-language-server.py314
-  ln -s ~/.local/venvs/cmake-lsp/bin/cmake-language-server ~/.local/bin/cmake-language-server
-  cmake-language-server --version
-  ```
-
-  The `pygls` pin is required: `cmake-language-server` 0.1.11 imports the pre-2.0 `pygls` API. Restart Emacs after the command succeeds. If you use `paru` rather than `yay`, substitute `paru -S python313`.
+- On macOS and Windows, run `M-x nerd-icons-install-fonts` for Doom icons. On Windows, install the downloaded font manually. Install Symbola for fallback glyphs.
 - Doom may prompt to install missing tree-sitter grammars the first time you open a tree-sitter-enabled language buffer after `doom sync`. Accept the prompt when you want that language to use tree-sitter-backed modes.
 
 ## Optional integrations
@@ -69,7 +111,7 @@ sudo pacman -S emacs git ripgrep fd python python-pip clang
 
 ### clangd is crashing with segmentation fault
 Symptom: The crash occurs during preamble build and AST serialization involving concept/template-heavy code.
-Likely fix: upgrade =clangd= to a newer release, ideally =17+=
+Likely fix: upgrade `clangd` to a newer release, ideally `17+`
 
 ## C++ formatting
 
